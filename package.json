@@ -1,0 +1,45 @@
+{
+  "name": "webdatcom-wasm",
+  "version": "0.1.0",
+  "description": "Digital DATCOM WebAssembly build and wrapper.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PR-DC/WebDATCOM"
+  },
+  "homepage": "https://pr-dc.com",
+  "author": "Milos Petrasinovic <mpetrasinovic@pr-dc.com>",
+  "keywords": [
+    "datcom",
+    "aerodynamics",
+    "fortran",
+    "digitaldatcom",
+    "digdat",
+    "wasm",
+    "webassembly"
+  ],
+  "license": "LGPL-3.0-or-later",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "dist/",
+    "sources/",
+    "src/",
+    "tools/",
+    "scripts/",
+    "index.js",
+    "SOURCES.md",
+    "COPYING",
+    "COPYING.LESSER",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "fetch-deps": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/fetch_deps.ps1",
+    "build": "node tools/build.js",
+    "smoke": "node tools/smoke_test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

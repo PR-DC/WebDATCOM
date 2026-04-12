@@ -1,0 +1,9 @@
+SPDX-License-Identifier: LGPL-3.0-or-later
+
+This package's build scripts and glue code are licensed under the GNU Lesser
+General Public License v3.0 or later.
+
+The full license text is in COPYING.LESSER and COPYING, and is also available at:
+https://www.gnu.org/licenses/lgpl-3.0.html
+
+Upstream tools and sources have their own licenses; see README.md.
