@@ -38,7 +38,14 @@ uses extracted sources under build/datcom-src.
 - `static input(lines?) -> DatcomInput`
 - `static Input` (alias for `DatcomInput`)
 - `input(lines?) -> DatcomInput` (instance helper)
-- `run(inputData, options?) -> { raw, output }`
+- `run(inputData, options?) -> Promise<{ raw, output }>`
+  - Asynchronous: `await datcom.run(...)`. Safe to call repeatedly on the same
+    instance — each call re-instantiates the WASM module with a clean heap
+    (a second `callMain()` on a `noExitRuntime` module corrupts the linear
+    memory).
+  - Input text is normalized to DATCOM's card format: any line whose first
+    non-blank character is `$` gets a leading blank so the marker sits in
+    column 2 (DATCOM's NMLIST router requires blank col-1 + `$` col-2).
   - `inputData`: string/Uint8Array/Buffer/ArrayBuffer for the input file contents.
   - `options.inputName`: input filename (default: `datcom.inp`).
   - `options.outputName`: output filename (default: `datcom.out`).
@@ -47,7 +54,8 @@ uses extracted sources under build/datcom-src.
   - `options.args`: argv array passed to `callMain` (rarely needed).
   - `raw`: `{ stdout, stderr, exitCode, outputText, outputPath, outputExists }`
   - `output`: parsed result from `parseDatcomOutput(raw)`
-- `writeFile(path, data)`: write to Emscripten FS.
+- `writeFile(path, data)`: write to Emscripten FS. Explicit writes are staged
+  into each fresh per-run module.
 - `readFile(path, encoding?)`: read from Emscripten FS.
 - `exists(path)`: check FS.
 - `FS`: Emscripten virtual FS instance.
@@ -90,7 +98,7 @@ const input = WebDATCOM.input()
   .save()
   .toString();
 
-const { raw, output } = datcom.run(input, {
+const { raw, output } = await datcom.run(input, {
   inputName: "datcom.inp",
   workDir: "/work",
 });

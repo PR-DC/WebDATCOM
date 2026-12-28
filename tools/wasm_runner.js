@@ -124,10 +124,14 @@ async function resolveModuleFactory(artifactBase, options) {
 }
 
 class WasmRunner {
-  constructor(module, state, options = {}) {
-    this._module = module;
+  constructor(factory, moduleOptions, state, workDir, module) {
+    this._factory = factory;
+    this._moduleOptions = moduleOptions;
     this._state = state;
-    this._workDir = options.workDir || "/work";
+    this._workDir = workDir || "/work";
+    this._module = module;
+    this._hasRun = false;
+    this._stagedFiles = new Map();
   }
 
   static async load(artifactBase, options = {}) {
@@ -192,46 +196,81 @@ class WasmRunner {
       };
     }
 
-    const module = await moduleFactory(moduleOptions);
-    return new WasmRunner(module, state, { workDir: options.workDir });
+    const module = await moduleFactory({ ...moduleOptions });
+    return new WasmRunner(
+      moduleFactory,
+      moduleOptions,
+      state,
+      options.workDir,
+      module
+    );
+  }
+
+  get _mod() {
+    if (!this._module) {
+      throw new Error("WasmRunner: no active module — call runWithStdin() first");
+    }
+    return this._module;
   }
 
   get FS() {
-    return this._module.FS;
+    return this._mod.FS;
   }
 
   exists(pathValue) {
     const path = toPosixPath(pathValue);
-    return this._module.FS.analyzePath(path).exists;
+    return this._mod.FS.analyzePath(path).exists;
   }
 
   writeFile(pathValue, data) {
     const path = toPosixPath(pathValue);
-    ensureDir(this._module.FS, dirname(path));
-    this._module.FS.writeFile(path, toBytes(data));
+    const target = path.startsWith("/")
+      ? path
+      : joinPath(this._mod.FS.cwd(), path);
+    const content = toBytes(data).slice();
+    ensureDir(this._mod.FS, dirname(target));
+    this._mod.FS.writeFile(target, content);
+    this._stagedFiles.set(target, content);
   }
 
   readFile(pathValue, encoding = "utf8") {
     const path = toPosixPath(pathValue);
-    const data = this._module.FS.readFile(path);
+    const data = this._mod.FS.readFile(path);
     return fromBytes(data, encoding);
   }
 
-  runWithStdin(stdinText, options = {}) {
-    this._state.stdout.length = 0;
-    this._state.stderr.length = 0;
+  async runWithStdin(stdinText, options = {}) {
+    // Re-instantiate the WASM module on every call so each run starts with a
+    // clean heap.  Calling callMain() a second time on the same
+    // noExitRuntime module corrupts the linear memory ("memory access
+    // out of bounds") — the same pattern WebVSPAERO uses (a fresh module
+    // per solve).
+    if (this._hasRun) {
+      this._module = await this._factory({ ...this._moduleOptions });
+    }
+    this._hasRun = true;
+    const module = this._module;
+    const state = this._state;
+
+    state.stdout.length = 0;
+    state.stderr.length = 0;
     if (stdinText == null) {
-      this._state.stdin = null;
-      this._state.stdinOffset = 0;
+      state.stdin = null;
+      state.stdinOffset = 0;
     } else {
-      this._state.stdin = toBytes(stdinText);
-      this._state.stdinOffset = 0;
+      state.stdin = toBytes(stdinText);
+      state.stdinOffset = 0;
     }
 
     const workDir = toPosixPath(options.workDir || this._workDir || "");
     if (workDir) {
-      ensureDir(this._module.FS, workDir);
-      this._module.FS.chdir(workDir);
+      ensureDir(module.FS, workDir);
+      module.FS.chdir(workDir);
+    }
+
+    for (const [target, content] of this._stagedFiles) {
+      ensureDir(module.FS, dirname(target));
+      module.FS.writeFile(target, content);
     }
 
     const files = options.files || [];
@@ -239,14 +278,14 @@ class WasmRunner {
       if (!file || !file.path) continue;
       const dest = toPosixPath(file.path);
       const target = dest.startsWith("/") ? dest : joinPath(workDir, dest);
-      ensureDir(this._module.FS, dirname(target));
-      this._module.FS.writeFile(target, toBytes(file.data));
+      ensureDir(module.FS, dirname(target));
+      module.FS.writeFile(target, toBytes(file.data));
     }
 
-    const exitCode = callMain(this._module, options.args || []);
+    const exitCode = callMain(module, options.args || []);
     return {
-      stdout: linesToText(this._state.stdout),
-      stderr: linesToText(this._state.stderr),
+      stdout: linesToText(state.stdout),
+      stderr: linesToText(state.stderr),
       exitCode,
     };
   }

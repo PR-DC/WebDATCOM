@@ -52,30 +52,96 @@ async function main() {
 
   const inputData = fs.readFileSync(inputPath);
   const datcom = await WebDATCOM.load();
-  const result = datcom.run(inputData, {
-    inputName: "datcom.inp",
-    workDir: "/work",
-  });
+  const probePath = "/smoke/persist.txt";
+  datcom.writeFile(probePath, "persistent");
+  if (datcom.readFile(probePath) !== "persistent") {
+    fail("Smoke test failed: filesystem API is unavailable after load().");
+  }
+  const normalizedCard = WebDATCOM.input()
+    .add("   $FLTCON NMACH=1$")
+    .toString();
+  if (!normalizedCard.startsWith(" $FLTCON")) {
+    fail("Smoke test failed: indented namelist card was not normalized.");
+  }
+  // DATCOM's main() prompts for the input file name, so the deck must be
+  // written as datcom.inp; the output is always written to datcom.out.
+  const runOnce = (data = inputData) =>
+    datcom.run(data, {
+      inputName: "datcom.inp",
+      workDir: "/work",
+    });
+  const result = await runOnce();
+  // Reuse the same WebDATCOM instance — the WASM runner must re-instantiate
+  // the module per run, so a second solve must produce identical output
+  // instead of crashing with "memory access out of bounds".
+  const repeated = await runOnce();
+  const uint8Result = await runOnce(new Uint8Array(inputData));
+  const arrayBuffer = inputData.buffer.slice(
+    inputData.byteOffset,
+    inputData.byteOffset + inputData.byteLength
+  );
+  const arrayBufferResult = await runOnce(arrayBuffer);
+  const dollar = "$";
+  const indentedInput = inputData
+    .toString("utf8")
+    .split(/\r?\n/)
+    .map((line) =>
+      line.trimStart().startsWith(dollar) ? `   ${line.trimStart()}` : line
+    )
+    .join("\n");
+  const indentedResult = await runOnce(indentedInput);
 
-  const { raw } = result;
-
-  if (raw.exitCode !== 0) {
-    console.error("Smoke test failed: DATCOM exited with code", raw.exitCode);
-    if (raw.stderr && raw.stderr.trim()) {
-      console.error(raw.stderr.trim());
+  for (const [label, runResult] of [
+    ["case1", result],
+    ["case2", repeated],
+    ["Uint8Array", uint8Result],
+    ["ArrayBuffer", arrayBufferResult],
+    ["indented cards", indentedResult],
+  ]) {
+    const { raw } = runResult;
+    if (raw.exitCode !== 0) {
+      console.error(`Smoke test failed: ${label} exited with code`, raw.exitCode);
+      if (raw.stderr && raw.stderr.trim()) {
+        console.error(raw.stderr.trim());
+      }
+      process.exit(1);
     }
-    process.exit(1);
+
+    if (!raw.outputExists) {
+      console.error(`Smoke test failed: ${label} produced no output.`);
+      console.error("--- stdout ---");
+      console.error(raw.stdout || "(empty)");
+      console.error("--- stderr ---");
+      console.error(raw.stderr || "(empty)");
+      process.exit(1);
+    }
   }
 
-  if (!raw.outputExists) {
-    console.error("Smoke test failed: datcom.out not produced.");
-    if (raw.stderr && raw.stderr.trim()) {
-      console.error(raw.stderr.trim());
+  const first = normalize(result.raw.outputText);
+  for (const [label, runResult] of [
+    ["case2", repeated],
+    ["Uint8Array", uint8Result],
+    ["ArrayBuffer", arrayBufferResult],
+    ["indented cards", indentedResult],
+  ]) {
+    const current = normalize(runResult.raw.outputText);
+    if (first !== current) {
+      const mismatch = firstMismatch(first.split("\n"), current.split("\n"));
+      console.error(`Smoke test failed: ${label} output differs.`);
+      if (mismatch) {
+        console.error("First mismatch at line", mismatch.line);
+        console.error("case1:", mismatch.expected);
+        console.error(`${label}:`, mismatch.actual);
+      }
+      process.exit(1);
     }
-    process.exit(1);
   }
 
-  const actualRaw = raw.outputText;
+  if (!datcom.exists(probePath) || datcom.readFile(probePath) !== "persistent") {
+    fail("Smoke test failed: writeFile() content did not survive a fresh run.");
+  }
+
+  const actualRaw = result.raw.outputText;
   const actual = normalize(actualRaw);
   const expectedRaw = fs.readFileSync(expectedPath, "utf8");
   const expected = normalize(expectedRaw);
@@ -83,7 +149,7 @@ async function main() {
   if (expected !== actual) {
     console.error("Smoke test failed: output mismatch.");
     console.error("Expected:", expectedPath);
-    console.error("Actual:  ", raw.outputPath);
+    console.error("Actual:  ", result.raw.outputPath);
     const mismatch = firstMismatch(expected.split("\n"), actual.split("\n"));
     if (mismatch) {
       console.error("First mismatch at line", mismatch.line);

@@ -1,3 +1,14 @@
+// DATCOM's card reader (NMLIST in datcom.f) only recognizes a namelist card
+// when column 1 is blank and column 2 is '$'.  Normalize any line that
+// starts with '$' so the opener lands in column 2.
+function normalizeCard(line) {
+  const trimmed = line.replace(/\s+$/, "");
+  if (/^\s*\$/.test(trimmed)) {
+    return ` ${trimmed.trimStart()}`;
+  }
+  return trimmed;
+}
+
 class DatcomInput {
   constructor(lines = []) {
     this._lines = [];
@@ -9,7 +20,7 @@ class DatcomInput {
       return this.addLines(line);
     }
     if (line == null) return this;
-    this._lines.push(String(line));
+    this._lines.push(normalizeCard(String(line)));
     return this;
   }
 
